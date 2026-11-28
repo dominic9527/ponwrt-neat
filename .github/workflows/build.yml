@@ -277,9 +277,10 @@ jobs:
           git clone --depth=1 \
             https://github.com/ximiTech/luci-app-msd_lite.git \
             package/luci-app-msd_lite
-
+          echo "===== msd_lite package Makefile ====="
+          sed -n '1,180p' package/msd_lite/Makefile
+        
           echo "=== 检查软件包 ==="
-
           test -f package/luci-app-airoha-npu/Makefile
           test -f package/msd_lite/Makefile
           test -f package/luci-app-msd_lite/Makefile
