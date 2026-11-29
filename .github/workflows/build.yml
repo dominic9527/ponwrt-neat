@@ -1,202 +1,91 @@
 
-# ============================================================
-# Nokia XG-040G-TF UBI / Airoha AN7581
-# PonWrt minimal gateway configuration
-# ============================================================
-
-# 1. Target device
-CONFIG_TARGET_airoha=y
-CONFIG_TARGET_airoha_an7581=y
-CONFIG_TARGET_MULTI_PROFILE=y
-CONFIG_TARGET_DEVICE_airoha_an7581_DEVICE_nokia_xg-040g-tf-ubi=y
-CONFIG_TARGET_PROFILE="DEVICE_nokia_xg-040g-tf-ubi"
-
-# ============================================================
-# 2. PON drivers and management
-# ============================================================
-
-CONFIG_MODULE_DEFAULT_kmod-airoha-en7572=y
-CONFIG_MODULE_DEFAULT_kmod-airoha-paged-bosa=y
-CONFIG_MODULE_DEFAULT_kmod-airoha-xpon=y
-
-CONFIG_PACKAGE_kmod-airoha-en7572=y
-CONFIG_PACKAGE_kmod-airoha-paged-bosa=y
-CONFIG_PACKAGE_kmod-airoha-pon-frontend=y
-CONFIG_PACKAGE_kmod-airoha-xpon=y
-
-CONFIG_PACKAGE_airoha-pon-debug=y
-CONFIG_PACKAGE_airoha-ponctl=y
-CONFIG_PACKAGE_airoha-pond=y
-CONFIG_PACKAGE_luci-app-pon=y
-
-# ============================================================
-# 3. Airoha NPU / PPE / Frame Engine
-# ============================================================
-
-CONFIG_KERNEL_DEVMEM=y
-
-CONFIG_BUSYBOX_CUSTOM=y
-CONFIG_BUSYBOX_CONFIG_DEVMEM=y
-
-CONFIG_PACKAGE_kmod-dummy=y
-
-CONFIG_PACKAGE_airoha-en7581-npu-firmware=y
-CONFIG_PACKAGE_airoha-an7583-npu-firmware=y
-CONFIG_PACKAGE_airoha-en8811h-firmware=y
-
-CONFIG_PACKAGE_luci-app-airoha-npu=y
-CONFIG_PACKAGE_luci-i18n-airoha-npu-zh-cn=y
-
-# ============================================================
-# 4. IPTV - msd_lite only
-# ============================================================
-
-CONFIG_PACKAGE_msd_lite=y
-CONFIG_PACKAGE_luci-app-msd_lite=y
-CONFIG_PACKAGE_luci-i18n-msd_lite-zh-cn=y
-
-# msd_lite may need raw iptables support; keep it
-CONFIG_PACKAGE_kmod-ipt-raw=y
-
-# Do not use igmpproxy or the separate LuCI IPTV app
-# CONFIG_PACKAGE_igmpproxy is not set
-# CONFIG_PACKAGE_luci-app-iptv is not set
-
-# Remove upstream default IPTV app
-# CONFIG_MODULE_DEFAULT_luci-app-iptv is not set
-# CONFIG_MODULE_DEFAULT_luci-i18n-iptv-zh-cn is not set
-
-# ============================================================
-# 5. Airoha SoC temperature / frequency
-# ============================================================
-
-# Keep kernel thermal and hwmon interfaces
-CONFIG_PACKAGE_kmod-hwmon-core=y
-CONFIG_PACKAGE_kmod-thermal=y
-
-# Airoha NPU dashboard handles CPU frequency and temperature
-# Generic cpufreq UI and lm-sensors are not needed
-# CONFIG_PACKAGE_lm-sensors is not set
-# CONFIG_PACKAGE_cpufreq is not set
-# CONFIG_PACKAGE_luci-app-cpufreq is not set
-# CONFIG_PACKAGE_luci-i18n-cpufreq-zh-cn is not set
-
-# ============================================================
-# 6. Tailscale
-# ============================================================
-
-CONFIG_PACKAGE_tailscale=y
-CONFIG_PACKAGE_kmod-tun=y
-CONFIG_PACKAGE_luci-app-tailscale-community=y
-
-# ============================================================
-# 7. LuCI / Chinese / theme
-# ============================================================
-
-CONFIG_PACKAGE_luci=y
-CONFIG_LUCI_LANG_zh_Hans=y
-
-CONFIG_PACKAGE_luci-theme-argon=y
-
-CONFIG_PACKAGE_autocore=y
-CONFIG_PACKAGE_autocore-arm=y
-
-# ============================================================
-# 8. Basic system tools
-# ============================================================
-
-CONFIG_PACKAGE_zram-swap=y
-CONFIG_PACKAGE_curl=y
-CONFIG_PACKAGE_htop=y
-CONFIG_PACKAGE_iperf3=y
-CONFIG_PACKAGE_ip-full=y
-CONFIG_PACKAGE_ca-bundle=y
-
-# UPnP
-CONFIG_PACKAGE_miniupnpd=y
-CONFIG_PACKAGE_luci-app-upnp=y
-CONFIG_PACKAGE_luci-i18n-upnp-zh-cn=y
-
-# ============================================================
-# 9. Remove unnecessary USB modules
-# Keep USB_SUPPORT enabled at kernel level.
-# Do not remove NAND / UBI / FIT / bootloader components.
-# ============================================================
-
-# CONFIG_MODULE_DEFAULT_kmod-usb-ledtrig-usbport is not set
-# CONFIG_MODULE_DEFAULT_kmod-usb-storage is not set
-# CONFIG_MODULE_DEFAULT_kmod-usb-storage-uas is not set
-# CONFIG_MODULE_DEFAULT_kmod-usb3 is not set
-
-
-
-
-.config
-
-
-
-
-
-name: Build Pure Nokia XG-040G
+name: Build Nokia XG-040G-TF PonWrt
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '0 20 * * *'
+    inputs:
+      config_profile:
+        description: Select firmware configuration
+        required: true
+        type: choice
+        default: good
+        options:
+          - good
+          - current
+          - test
 
-permissions: write-all
+      ponwrt_commit:
+        description: PonWrt source Commit SHA (40 characters)
+        required: true
+        type: string
+        default: f6977f2947eb355b106470354feae3d14868fbdd
+
+permissions:
+  contents: write
 
 jobs:
-  check-and-build:
-    name: Build Firmware
+  build:
+    name: Build ${{ inputs.config_profile }} firmware
     runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    env:
+      CONFIG_PROFILE: ${{ inputs.config_profile }}
+      PONWRT_COMMIT: ${{ inputs.ponwrt_commit }}
 
     steps:
+
       # ============================================================
-      # 1. 检出当前仓库
+      # 1. Checkout build repository
       # ============================================================
-      - name: 检出当前仓库
+
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       # ============================================================
-      # 2. 检查上游源码更新
+      # 2. Validate selected configuration and source version
       # ============================================================
-      - name: 检查上游源码更新
-        id: check
+
+      - name: Validate build selection
         run: |
-          UPSTREAM_HASH=$(curl -fsSL "https://api.github.com/repos/pbs05/ponwrt/commits/master" | jq -r .sha)
-          echo "上游最新 Commit Hash: $UPSTREAM_HASH"
+          set -euo pipefail
 
-          LOCAL_HASH=""
-          if [ -f .upstream_hash ]; then
-            LOCAL_HASH=$(cat .upstream_hash)
-          fi
-          echo "本地上次 Commit Hash: $LOCAL_HASH"
+          case "$CONFIG_PROFILE" in
+            good|current|test)
+              echo "Selected configuration: $CONFIG_PROFILE"
+              ;;
+            *)
+              echo "::error::Invalid configuration profile"
+              exit 1
+              ;;
+          esac
 
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "$UPSTREAM_HASH" != "$LOCAL_HASH" ]; then
-            echo "build_needed=true" >> "$GITHUB_OUTPUT"
-
-            if [ -n "$UPSTREAM_HASH" ] && [ "$UPSTREAM_HASH" != "null" ]; then
-              echo "$UPSTREAM_HASH" > .upstream_hash
-
-              git config --local user.email "action@github.com"
-              git config --local user.name "GitHub Action"
-              git add .upstream_hash
-              git commit -m "chore: 更新上游追踪 Hash 至 $UPSTREAM_HASH" || true
-              git push || true
-            fi
-          else
-            echo "上游源码没有更新，本次跳过编译。"
-            echo "build_needed=false" >> "$GITHUB_OUTPUT"
+          if ! [[ "$PONWRT_COMMIT" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::Commit must be a 40-character SHA"
+            exit 1
           fi
 
+          CONFIG_FILE="configs/${CONFIG_PROFILE}.config"
+
+          if [ ! -s "$CONFIG_FILE" ]; then
+            echo "::error::Configuration file missing or empty: $CONFIG_FILE"
+            exit 1
+          fi
+
+          echo "CONFIG_FILE=$CONFIG_FILE" >> "$GITHUB_ENV"
+
+          echo "=== Selected build ==="
+          echo "Profile: $CONFIG_PROFILE"
+          echo "Commit: $PONWRT_COMMIT"
+          echo "Config: $CONFIG_FILE"
+
       # ============================================================
-      # 3. 释放空间并挂载 Swap
+      # 3. Clean runner and create swap
       # ============================================================
-      - name: 释放空间并挂载 Swap 虚拟内存
-        if: steps.check.outputs.build_needed == 'true'
+
+      - name: Prepare build environment
         run: |
-          echo "=== 1. 清理无用预装环境 ==="
+          set -euo pipefail
 
           sudo rm -rf /usr/share/dotnet || true
           sudo rm -rf /usr/local/lib/android || true
@@ -205,11 +94,15 @@ jobs:
           sudo rm -rf /usr/local/share/powershell || true
           sudo rm -rf /usr/local/share/chromium || true
 
+          echo "=== Disk space ==="
           df -hT
 
-          echo "=== 2. 创建 12GB Swap 虚拟内存 ==="
+          echo "=== Create 12GB swap ==="
 
-          sudo dd if=/dev/zero of=/mnt/swapfile-extra bs=1M count=12288 status=progress
+          sudo dd if=/dev/zero \
+            of=/mnt/swapfile-extra \
+            bs=1M count=12288 status=progress
+
           sudo chmod 600 /mnt/swapfile-extra
           sudo mkswap /mnt/swapfile-extra
           sudo swapon /mnt/swapfile-extra
@@ -217,18 +110,17 @@ jobs:
           free -h
 
       # ============================================================
-      # 4. 初始化编译环境
+      # 4. Install build dependencies
       # ============================================================
-      
-      - name: 初始化编译环境 (Ubuntu 24.04)
-        if: steps.check.outputs.build_needed == 'true'
+
+      - name: Install build dependencies
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
-          echo "=== 1. 更新软件包索引 ==="
+          set -euo pipefail
+
           sudo apt-get update
 
-          echo "=== 2. 安装 PonWrt 官方编译依赖 ==="
           sudo apt-get install -y \
             ack \
             antlr3 \
@@ -311,11 +203,9 @@ jobs:
             libfuse-dev \
             jq
 
-          echo "=== 3. 设置编译时区 ==="
           sudo timedatectl set-timezone Asia/Shanghai
 
-          echo "=== 4. 检查编译环境 ==="
-          lsb_release -a
+          echo "=== Environment versions ==="
           gcc --version
           g++ --version
           python3 --version
@@ -323,132 +213,216 @@ jobs:
           free -h
           df -hT
 
-          echo "=== 编译环境初始化完成 ==="
+      # ============================================================
+      # 5. Clone exact PonWrt commit
+      # ============================================================
 
-      # ============================================================
-      # 5. 克隆 PonWrt 源码
-      # ============================================================
-      - name: 克隆 PON 专有源码
-        if: steps.check.outputs.build_needed == 'true'
+      - name: Clone PonWrt source
         run: |
-          git clone --depth=1 --single-branch --branch master \
-            https://github.com/pbs05/ponwrt.git wrt
+          set -euo pipefail
+
+          git init wrt
+
+          git -C wrt remote add origin \
+            https://github.com/pbs05/ponwrt.git
+
+          git -C wrt fetch --depth=1 origin "$PONWRT_COMMIT"
+
+          git -C wrt checkout --detach FETCH_HEAD
+
+          ACTUAL_COMMIT=$(git -C wrt rev-parse HEAD)
+
+          if [ "$ACTUAL_COMMIT" != "$PONWRT_COMMIT" ]; then
+            echo "::error::Source Commit mismatch"
+            exit 1
+          fi
+
+          echo "PONWRT_ACTUAL_COMMIT=$ACTUAL_COMMIT" >> "$GITHUB_ENV"
+
+          echo "=== Source version ==="
+          git -C wrt log -1 --oneline
 
       # ============================================================
-      # 6. 恢复下载包与 ccache 缓存
+      # 6. Restore download and ccache cache
       # ============================================================
-      - name: 恢复缓存 (下载依赖包与 ccache)
-        if: steps.check.outputs.build_needed == 'true'
+
+      - name: Restore build cache
         uses: actions/cache@v4
         with:
           path: |
             wrt/dl
             wrt/.ccache
-          key: ${{ runner.os }}-openwrt-${{ hashFiles('.config') }}
+          key: ${{ runner.os }}-ponwrt-${{ inputs.config_profile }}-${{ inputs.ponwrt_commit }}-${{ hashFiles('configs/*.config') }}
           restore-keys: |
-            ${{ runner.os }}-openwrt-
+            ${{ runner.os }}-ponwrt-${{ inputs.config_profile }}-
+            ${{ runner.os }}-ponwrt-
 
       # ============================================================
-      # 7. 更新官方 Feeds
+      # 7. Import selected configuration
       # ============================================================
-      - name: 更新 Feeds 官方依赖
-        if: steps.check.outputs.build_needed == 'true'
+
+      - name: Import selected configuration
         run: |
+          set -euo pipefail
+
+          cp "$CONFIG_FILE" wrt/.config
+
+          echo "=== Imported configuration ==="
+          grep -E \
+            'CONFIG_TARGET_DEVICE_|CONFIG_PACKAGE_msd_lite|CONFIG_PACKAGE_luci-app-msd_lite|CONFIG_PACKAGE_tailscale' \
+            wrt/.config || true
+
+      # ============================================================
+      # 8. Update official feeds
+      # ============================================================
+
+      - name: Update feeds
+        run: |
+          set -euo pipefail
+
           cd wrt
 
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
       # ============================================================
-      # 8. 拉取专属插件
+      # 9. Clone custom packages
       # ============================================================
-      - name: 拉取专属插件 (Airoha NPU 与 msd_lite)
-        if: steps.check.outputs.build_needed == 'true'
+
+      - name: Clone custom packages
         run: |
+          set -euo pipefail
+
           cd wrt/package
 
-          echo "=== 拉取 Airoha NPU 专用管理面板 ==="
+          echo "=== Airoha NPU LuCI ==="
+
           git clone --depth=1 \
             https://github.com/luanmuc/luci-app-airoha-npu.git
 
-          echo "=== 拉取 msd_lite LuCI 管理面板 ==="
-          git clone --depth=1 \
-            https://github.com/ximiTech/luci-app-msd_lite.git
+          cd ..
 
-          echo "=== 检查 msd_lite 核心软件包 ==="
-          if [ ! -d "../feeds/packages/net/msd_lite" ]; then
-            echo "正在补充 msd_lite 底层核心源码包..."
+          if grep -q '^CONFIG_PACKAGE_msd_lite=y$' .config; then
+
+            echo "=== msd_lite enabled: installing source ==="
+
+            cd package
 
             git clone --depth=1 \
-              https://github.com/immortalwrt/packages.git temp_imm_pkg
+              https://github.com/ximiTech/luci-app-msd_lite.git
 
-            if [ -d "temp_imm_pkg/net/msd_lite" ]; then
-              cp -r temp_imm_pkg/net/msd_lite ./
-            else
-              echo "::error::没有找到 msd_lite 核心软件包源码！"
-              exit 1
+            if [ ! -d "../feeds/packages/net/msd_lite" ]; then
+
+              echo "Searching ImmortalWrt package repository..."
+
+              git clone --depth=1 \
+                https://github.com/immortalwrt/packages.git \
+                temp_imm_pkg
+
+              if [ -d "temp_imm_pkg/net/msd_lite" ]; then
+                cp -r temp_imm_pkg/net/msd_lite ./
+              else
+                echo "::error::msd_lite source package not found"
+                exit 1
+              fi
+
+              rm -rf temp_imm_pkg
             fi
 
-            rm -rf temp_imm_pkg
+            cd ..
+
+          else
+
+            echo "=== msd_lite disabled ==="
+            echo "Skipping msd_lite source and LuCI panel."
+
           fi
 
-          echo "=== 专属插件拉取完成 ==="
+      # ============================================================
+      # 10. Original Nokia network and DTS adjustments
+      # ============================================================
 
-      # ============================================================
-      # 9. 注入配置与网口调整
-      # ============================================================
-      - name: 注入配置与网口调整
-        if: steps.check.outputs.build_needed == 'true'
+      - name: Apply Nokia device adjustments
         run: |
+          set -euo pipefail
+
           cd wrt
 
-          echo "=== 调整 Nokia 网口定义 ==="
+          NETWORK_FILE="target/linux/airoha/an7581/base-files/etc/board.d/02_network"
 
-          sed -i \
-            's/ucidef_set_interface_lan "lan1 lan2 lan3 lan4"/ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" "lan4"/g' \
-            target/linux/airoha/an7581/base-files/etc/board.d/02_network || true
+          DTS_FILE="target/linux/airoha/dts/an7581-nokia_xg-040g-md-common.dtsi"
 
-          echo "=== 调整 DTS 中断配置 ==="
-
-          sed -i 's/interrupts.*//g' \
-            target/linux/airoha/dts/an7581-nokia_xg-040g-md-common.dtsi || true
-
-          echo "=== 导入仓库根目录 .config ==="
-
-          if [ -f "$GITHUB_WORKSPACE/.config" ]; then
-            cp -f "$GITHUB_WORKSPACE/.config" .config
-          else
-            echo "::error::未找到仓库根目录下的 .config 文件！"
+          if [ ! -f "$NETWORK_FILE" ]; then
+            echo "::error::Network configuration file not found"
             exit 1
           fi
 
-          echo "=== 执行 make defconfig ==="
+          if [ ! -f "$DTS_FILE" ]; then
+            echo "::error::Nokia DTS file not found"
+            exit 1
+          fi
+
+          echo "=== Original network definition ==="
+
+          grep -n 'ucidef_set_interface_lan' "$NETWORK_FILE" || true
+
+          echo "=== Original DTS interrupt entries ==="
+
+          grep -n 'interrupts' "$DTS_FILE" || true
+
+          echo "=== Apply original network adjustment ==="
+
+          sed -i \
+            's/ucidef_set_interface_lan "lan1 lan2 lan3 lan4"/ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" "lan4"/g' \
+            "$NETWORK_FILE"
+
+          echo "=== Apply original DTS adjustment ==="
+
+          sed -i 's/interrupts.*//g' "$DTS_FILE"
+
+          echo "=== Verify adjustments ==="
+
+          grep -n 'ucidef_set_interface_lan' "$NETWORK_FILE" || true
+          grep -n 'interrupts' "$DTS_FILE" || true
+
+      # ============================================================
+      # 11. Defconfig
+      # ============================================================
+
+      - name: Generate final configuration
+        run: |
+          set -euo pipefail
+
+          cd wrt
 
           make defconfig
 
-          echo "=== 配置概要 ==="
+          echo "=== Final configuration summary ==="
 
           grep -E \
             'CONFIG_TARGET_DEVICE_|CONFIG_PACKAGE_(airoha|kmod-airoha|luci-app-airoha-npu|msd_lite|luci-app-msd_lite|tailscale|kmod-tun|luci-app-tailscale)|CONFIG_PACKAGE_(cpufreq|igmpproxy|lm-sensors|kmod-usb)' \
             .config || true
 
       # ============================================================
-      # 10. 检查最终配置
+      # 12. Verify configuration
       # ============================================================
-      - name: 检查最终配置
-        if: steps.check.outputs.build_needed == 'true'
-        run: |
-          cd wrt
 
-          echo "=== 检查必须保留的配置 ==="
+      - name: Verify final configuration
+        run: |
+          set -euo pipefail
+
+          cd wrt
 
           REQUIRED_CONFIGS="
           CONFIG_TARGET_DEVICE_airoha_an7581_DEVICE_nokia_xg-040g-tf-ubi
+          CONFIG_PACKAGE_kmod-airoha-en7572
+          CONFIG_PACKAGE_kmod-airoha-paged-bosa
+          CONFIG_PACKAGE_kmod-airoha-pon-frontend
           CONFIG_PACKAGE_kmod-airoha-xpon
+          CONFIG_PACKAGE_airoha-ponctl
           CONFIG_PACKAGE_airoha-pond
+          CONFIG_PACKAGE_luci-app-pon
           CONFIG_PACKAGE_luci-app-airoha-npu
-          CONFIG_PACKAGE_msd_lite
-          CONFIG_PACKAGE_luci-app-msd_lite
           CONFIG_PACKAGE_tailscale
           CONFIG_PACKAGE_kmod-tun
           CONFIG_PACKAGE_luci-app-tailscale-community
@@ -456,17 +430,42 @@ jobs:
 
           FAILED=0
 
-          for CONFIG_NAME in $REQUIRED_CONFIGS; do
-            if grep -q "^${CONFIG_NAME}=y$" .config; then
-              echo "[OK] $CONFIG_NAME"
+          echo "=== Required packages ==="
+
+          for ITEM in $REQUIRED_CONFIGS; do
+            if grep -q "^${ITEM}=y$" .config; then
+              echo "[OK] $ITEM"
             else
-              echo "[ERROR] 缺少或未启用: $CONFIG_NAME"
+              echo "[ERROR] Missing: $ITEM"
               FAILED=1
             fi
           done
 
           echo ""
-          echo "=== 检查不应启用的配置 ==="
+          echo "=== msd_lite profile check ==="
+
+          if grep -q '^CONFIG_PACKAGE_msd_lite=y$' .config; then
+
+            echo "[INFO] msd_lite enabled"
+
+            grep -q '^CONFIG_PACKAGE_luci-app-msd_lite=y$' .config || {
+              echo "::error::msd_lite LuCI package missing"
+              FAILED=1
+            }
+
+          else
+
+            echo "[INFO] msd_lite disabled"
+
+            if grep -q '^CONFIG_PACKAGE_luci-app-msd_lite=y$' .config; then
+              echo "::error::LuCI msd_lite enabled without core package"
+              FAILED=1
+            fi
+
+          fi
+
+          echo ""
+          echo "=== Forbidden packages ==="
 
           FORBIDDEN_CONFIGS="
           CONFIG_PACKAGE_igmpproxy
@@ -479,69 +478,95 @@ jobs:
           CONFIG_PACKAGE_kmod-usb3
           "
 
-          for CONFIG_NAME in $FORBIDDEN_CONFIGS; do
-            if grep -q "^${CONFIG_NAME}=y$" .config; then
-              echo "[WARNING] 不应启用的配置仍然存在: $CONFIG_NAME"
+          for ITEM in $FORBIDDEN_CONFIGS; do
+            if grep -q "^${ITEM}=y$" .config; then
+              echo "[WARNING] Unexpected package: $ITEM"
             else
-              echo "[OK] $CONFIG_NAME 未启用"
+              echo "[OK] $ITEM disabled"
             fi
           done
 
-          echo ""
-          echo "=== 检查默认模块 ==="
-
-          grep -E '^CONFIG_MODULE_DEFAULT_(kmod-usb|luci-app-iptv)' .config || true
-
           if [ "$FAILED" -ne 0 ]; then
-            echo "::error::必须保留的软件包配置检查失败，停止编译！"
+            echo "::error::Configuration validation failed"
             exit 1
           fi
 
-          echo "配置检查通过，可以开始编译。"
+          echo "Configuration validation passed."
 
       # ============================================================
-      # 11. 下载依赖软件包
+      # 13. Download sources
       # ============================================================
-      - name: 下载依赖软件包 (结合缓存)
-        if: steps.check.outputs.build_needed == 'true'
+
+      - name: Download build sources
         run: |
+          set -euo pipefail
+
           cd wrt
 
-          make download -j"$(nproc)"
+          JOBS=$(nproc)
+
+          echo "CPU cores: $JOBS"
+
+          make download -j"$JOBS"
 
           find dl -size -1024c -exec ls -l {} \;
           find dl -size -1024c -exec rm -f {} \;
 
       # ============================================================
-      # 12. 开始编译
+      # 14. Compile firmware
       # ============================================================
-      - name: 开始编译固件并监控底层状态
-        if: steps.check.outputs.build_needed == 'true'
+
+      - name: Compile firmware
         run: |
+          set -euo pipefail
+
           cd wrt
 
-          (while true; do
-            dmesg -T | grep -i -E "oom|out of memory|killed process"
-            sleep 10
-          done) &
+          JOBS=$(nproc)
 
-          make -j"$(nproc)" || make -j1 V=s
+          export CCACHE_DIR="$GITHUB_WORKSPACE/wrt/.ccache"
+
+          mkdir -p "$CCACHE_DIR"
+
+          echo "=== Build information ==="
+          echo "Profile: $CONFIG_PROFILE"
+          echo "Commit: $PONWRT_ACTUAL_COMMIT"
+          echo "CPU jobs: $JOBS"
+
+          echo "=== ccache statistics before build ==="
+          ccache -s || true
+
+          (
+            while true; do
+              dmesg -T | grep -i -E "oom|out of memory|killed process" || true
+              sleep 10
+            done
+          ) &
+
+          MONITOR_PID=$!
+
+          trap 'kill "$MONITOR_PID" 2>/dev/null || true' EXIT
+
+          make -j"$JOBS" V=s
+
+          echo "=== ccache statistics after build ==="
+          ccache -s || true
 
       # ============================================================
-      # 13. 整理打包产物
+      # 15. Organize firmware and packages
       # ============================================================
-      - name: 整理打包产物 (双保险提取与防空包机制)
-        id: organize
-        if: steps.check.outputs.build_needed == 'true'
+
+      - name: Organize build artifacts
         run: |
+          set -euo pipefail
+
           mkdir -p "$GITHUB_WORKSPACE/upload_firmware"
 
           cd wrt
 
-          echo "=== 固件产物列表 ==="
-          find bin/targets/ -type f
+          echo "=== Firmware files ==="
 
-          echo "=== 提取固件文件 ==="
+          find bin/targets -type f
 
           find bin/targets/ -type f \
             \( \
@@ -554,45 +579,77 @@ jobs:
             \) \
             -exec cp -f {} "$GITHUB_WORKSPACE/upload_firmware/" \;
 
-          echo "=== 提取专属软件包 ==="
+          echo "=== Package files ==="
 
           find bin/ -type f \
             \( \
               -name "*airoha-npu*" \
-              -o -name "*msd_lite*" \
               -o -name "*tailscale*" \
+              -o -name "*msd_lite*" \
             \) \
             \( -name "*.ipk" -o -name "*.apk" \) \
             -exec cp -f {} "$GITHUB_WORKSPACE/upload_firmware/" \;
 
-          echo "=== 最终文件列表 ==="
+          echo "=== Build manifest ==="
 
-          ls -lh "$GITHUB_WORKSPACE/upload_firmware/"
+          cat > "$GITHUB_WORKSPACE/upload_firmware/BUILD-INFO.txt" <<EOF
+          Device: Nokia XG-040G-TF UBI
+          Platform: Airoha AN7581
+          Profile: $CONFIG_PROFILE
+          PonWrt Commit: $PONWRT_ACTUAL_COMMIT
+          Build Date: $(date -u '+%Y-%m-%d %H:%M:%S UTC')
+          msd_lite: $(grep -q '^CONFIG_PACKAGE_msd_lite=y$' .config && echo enabled || echo disabled)
+          EOF
 
-          if [ -z "$(ls -A "$GITHUB_WORKSPACE/upload_firmware")" ]; then
-            echo "::error::未提取到任何固件文件，请检查 bin/targets/ 目录！"
+          cd "$GITHUB_WORKSPACE/upload_firmware"
+
+          if [ -z "$(find . -maxdepth 1 -type f ! -name SHA256SUMS | head -n 1)" ]; then
+            echo "::error::No build artifacts found"
             exit 1
           fi
 
-          echo "BUILD_DATE=$(date +'%Y.%m.%d-%H%M')" >> "$GITHUB_ENV"
+          sha256sum * > SHA256SUMS
+
+          echo "=== Final artifact list ==="
+
+          ls -lh
+
+          BUILD_DATE=$(date -u +'%Y%m%d-%H%M%S')
+
+          echo "BUILD_DATE=$BUILD_DATE" >> "$GITHUB_ENV"
 
       # ============================================================
-      # 14. 发布 Release
+      # 16. Upload firmware to GitHub Release
       # ============================================================
-      - name: 发布 Release
-        if: steps.check.outputs.build_needed == 'true'
-        uses: softprops/action-gh-release@v1
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
-          tag_name: Nokia-XG-040G-${{ env.BUILD_DATE }}
+          tag_name: Nokia-XG-040G-${{ inputs.config_profile }}-${{ github.run_number }}
+          name: Nokia XG-040G ${{ inputs.config_profile }} - ${{ env.BUILD_DATE }}
           files: ${{ github.workspace }}/upload_firmware/*
+          fail_on_unmatched_files: true
           body: |
-            ### Nokia XG-040G-TF 纯净 PON 网关固件
+            ## Nokia XG-040G-TF PonWrt Firmware
 
-            - **硬件平台**：Airoha AN7581 / Nokia XG-040G-TF UBI
-            - **PON 功能**：保留 PON 驱动、BOSA 和 PON 管理组件
-            - **硬件加速**：集成 Airoha NPU / PPE 专用管理面板
-            - **IPTV**：集成 msd_lite，不包含 igmpproxy
-            - **CPU 监控**：使用 Airoha 专用面板管理 CPU 频率及相关硬件状态
-            - **远程组网**：集成 Tailscale、TUN 和 LuCI 管理界面
-            - **系统定位**：轻量化 PON 网关，不包含 NAS、下载服务及其他代理/VPN 管理服务
-            - **编译基础**：基于 pbs05/ponwrt master
+            - Device: Nokia XG-040G-TF UBI
+            - Platform: Airoha AN7581
+            - Configuration: ${{ inputs.config_profile }}
+            - PonWrt Commit: ${{ inputs.ponwrt_commit }}
+
+            ### Build profile
+
+            good:
+            Original successfully tested configuration.
+
+            current:
+            Independent daily maintenance configuration.
+
+            test:
+            Same base configuration, without msd_lite and its LuCI application.
+
+            ### Important
+
+            PON drivers, Nokia device configuration and Airoha NPU components are retained.
+
+            See BUILD-INFO.txt and SHA256SUMS in the release files.
